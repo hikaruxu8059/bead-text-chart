@@ -23,7 +23,7 @@
     pixelDenoise: $('pixelDenoise'), pixelDenoiseControls: $('pixelDenoiseControls'),
     pixelLineControls: $('pixelLineControls'), pixelLineStrength: $('pixelLineStrength'), pixelLineStrengthOut: $('pixelLineStrengthOut'),
     colorLibrary: $('colorLibrary'),
-    pickBtn: $('pickBtn'), pickBtn2: $('pickBtn2'),
+    pickBtn: $('pickBtn'), restoreProjectBtn: $('restoreProjectBtn'),
     autoBtn: $('autoBtn'), themeBtn: $('themeBtn'), weakGridBtn: $('weakGridBtn'), fitPreviewBtn: $('fitPreviewBtn'),
     cols: $('cols'), rows: $('rows'),
     offsetX: $('offsetX'), offsetY: $('offsetY'), alignTools: $('alignTools'), resetAlignBtn: $('resetAlignBtn'),
@@ -75,6 +75,8 @@
 
   // Each processing mode owns its grid and edits for the currently loaded image.
   var modeDrafts = {}, analysisRevision = 0;
+  var projectDb = null, sourceBlob = null, restoringProject = false, imageRevision = 0, saveRevision = 0;
+  var projectAvailable = false;
   var modeInputs = ['chartSampling', 'unitCellSpan', 'unitCellSize', 'cols', 'rows', 'offsetX', 'offsetY', 'thresh', 'fixK', 'kNum',
     'colorLibrary', 'keepRatio', 'pixelGrid', 'pixelSampling', 'pixelLineStrength', 'pixelDenoise',
     'zoom'];
@@ -113,6 +115,121 @@
     el.viewport.scrollTo(draft.scrollLeft, draft.scrollTop);
   }
 
+  function projectStatus(message) {
+    $('projectStatus').textContent = message;
+    $('projectEditorStatus').textContent = message;
+  }
+
+  function updateRecoveryButton() {
+    el.restoreProjectBtn.disabled = !projectAvailable || S.busyDepth > 0;
+    el.restoreProjectBtn.title = projectAvailable ? '恢复本机保存的上次编辑进度' : '暂无可恢复的编辑记录';
+  }
+
+  function validProject(project) {
+    return project && project.version === 1 && project.image instanceof Blob &&
+      project.drafts && project.drafts[project.mode];
+  }
+
+  function recoverLastProject() {
+    if (!projectDb || !projectAvailable || S.busyDepth) return;
+    var revision = imageRevision;
+    el.restoreProjectBtn.disabled = true;
+    ProjectStore.read(projectDb).then(function (project) {
+      if (revision !== imageRevision) return;
+      if (!validProject(project)) {
+        projectAvailable = false;
+        toast('暂无可恢复的编辑记录');
+        return;
+      }
+      if (S.objectUrl) URL.revokeObjectURL(S.objectUrl);
+      S.objectUrl = URL.createObjectURL(project.image);
+      loadSrc(S.objectUrl, project.image, project);
+    }).catch(function () {
+      toast('读取上次编辑失败，请重试', 3500);
+    }).finally(updateRecoveryButton);
+  }
+
+  function saveProject() {
+    if (restoringProject || !S.img || !S.base || !sourceBlob) return;
+    if (!projectDb) return;
+    saveModeDraft();
+    var revision = ++saveRevision;
+    projectStatus('正在保存到本机…');
+    // Start the transaction now, including on pagehide; no timer or image conversion.
+    ProjectStore.write(projectDb, {
+      version: 1, image: sourceBlob, mode: S.mode, drafts: modeDrafts,
+      options: { beadSizeMm: el.beadSizeMm.value, colDir: el.colDir.value, rowDir: el.rowDir.value,
+        optPerCol: el.optPerCol.checked, outputAxis: el.outputAxis.value, weakGrid: S.weakGrid },
+      editor: S.editSession ? { original: S.editSession, undo: S.editUndo, redo: S.editRedo,
+        selected: S.selectedCells, zoom: el.editZoom.value,
+        left: el.editViewport.scrollLeft, top: el.editViewport.scrollTop } : null,
+      savedAt: Date.now()
+    }).then(function () {
+      projectAvailable = true;
+      updateRecoveryButton();
+      if (revision === saveRevision) projectStatus('已自动保存到本机');
+    }).catch(function () {
+      if (revision === saveRevision) projectStatus('本机存档失败，请先导出图纸备份');
+    });
+  }
+
+  function restoreProject(project) {
+    restoringProject = true;
+    // Set the mode UI before attaching the image, so switching cannot analyze it.
+    S.img = null;
+    el.mode.value = project.mode;
+    setMode(project.mode);
+    modeDrafts = project.drafts;
+    var options = project.options || {};
+    ['beadSizeMm', 'colDir', 'rowDir', 'outputAxis'].forEach(function (key) {
+      if (options[key] !== undefined) el[key].value = options[key];
+    });
+    el.optPerCol.checked = options.optPerCol !== false;
+    S.weakGrid = !!options.weakGrid;
+    el.weakGridBtn.setAttribute('aria-pressed', String(S.weakGrid));
+    updateOutputOptions();
+  }
+
+  function finishProjectRestore(project) {
+    restoreModeDraft(modeDrafts[project.mode]);
+    if (project.editor) {
+      openCellEditor();
+      S.editSession = project.editor.original;
+      S.editUndo = project.editor.undo; S.editRedo = project.editor.redo;
+      S.selectedCells = project.editor.selected;
+      el.editZoom.value = project.editor.zoom;
+      renderCellEditor(); renderEditCanvas();
+      el.editViewport.scrollTo(project.editor.left, project.editor.top);
+    }
+    restoringProject = false;
+    projectStatus('已恢复上次的本机存档');
+    toast('已恢复上次的图片和编辑进度', 3500);
+  }
+
+  function initProjectRecovery() {
+    var revision = imageRevision;
+    ProjectStore.open().then(function (db) {
+      projectDb = db;
+      return ProjectStore.read(db);
+    }).then(function (project) {
+      // A new image selected while storage was opening always wins.
+      if (revision !== imageRevision) { saveProject(); return; }
+      if (project && !validProject(project)) throw new Error('无效存档');
+      projectAvailable = !!project;
+      updateRecoveryButton();
+    }).catch(function () {
+      projectStatus('无法读取本机存档，请保留备份');
+      toast('本机存档不可用，请及时导出图纸备份', 5000);
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') saveProject();
+    });
+    window.addEventListener('pagehide', saveProject);
+    // View and setting changes need no resampling, but still belong to the draft.
+    document.addEventListener('change', function () { debounce(saveProject, 200, 'project'); });
+    el.viewport.addEventListener('scroll', function () { debounce(saveProject, 300, 'project'); });
+  }
+
   var ditherEditor = createDitherEditor(S, {
     library: currentLibrary, render: renderCanvas, apply: applyCustomAndRender,
     selection: function (hit) {
@@ -141,6 +258,7 @@
     if (S.busyDepth < 0) S.busyDepth = 0;
     el.busy.hidden = S.busyDepth === 0;
     el.openCellEditorBtn.disabled = !S.cells || S.busyDepth > 0;
+    updateRecoveryButton();
   }
 
   function num(input, min, max, dflt) {
@@ -176,16 +294,22 @@
     }
     if (S.objectUrl) URL.revokeObjectURL(S.objectUrl);
     S.objectUrl = URL.createObjectURL(file);
-    loadSrc(S.objectUrl);
+    loadSrc(S.objectUrl, file);
   }
 
-  function loadSrc(src) {
+  function loadSrc(src, file, project) {
+    var revision = ++imageRevision;
     busy(true);
     var img = new Image();
     img.onload = function () {
+      if (revision !== imageRevision) { busy(false); return; }
       Object.keys(debounceTimers).forEach(function (key) { clearTimeout(debounceTimers[key]); });
       cancelUnitCellSelection();
       modeDrafts = {};
+      S.base = null;
+      if (project) restoreProject(project);
+      else restoringProject = false;
+      sourceBlob = file;
       el.unitCellSize.value = '';
       analysisRevision++;
       S.img = img;
@@ -207,11 +331,17 @@
       el.drop.hidden = true;
       el.stage.hidden = false;
       busy(false);
+      if (project) {
+        try { finishProjectRestore(project); }
+        catch (error) { restoringProject = false; projectStatus('存档恢复失败，请重新选择图片'); }
+        return;
+      }
       if (S.mode === 'pixel') defaultPixelSize();
       analyze(S.mode === 'chart');
     };
     img.onerror = function () {
       busy(false);
+      restoringProject = false;
       toast('图片读取失败');
     };
     img.src = src;
@@ -538,6 +668,7 @@
     }
     renderTextChart();
     if (S.pendingView) { setView(S.pendingView); S.pendingView = null; }
+    saveProject();
   }
 
   function applyCellEdits() {
@@ -750,6 +881,7 @@
           p.name = name.value;
           rememberName(p);
           renderTextChart();
+          saveProject();
         });
         nameWrap.appendChild(name);
         cb.setAttribute('aria-label', '选择颜色 ' + p.name);
@@ -1243,6 +1375,7 @@
     document.body.classList.remove('editing-cells');
     if (!save) { S.cellEdits = original; applyCustomAndRender(); }
     else { renderCanvas(); renderCellEditor(); }
+    saveProject();
     el.openCellEditorBtn.focus();
   }
 
@@ -1536,6 +1669,7 @@
   }
 
   function saveSettings() {
+    debounce(saveProject, 200, 'project');
     try {
       localStorage.setItem(LS_KEY, JSON.stringify({
         thresh: el.thresh.value, fixK: el.fixK.checked, k: el.kNum.value,
@@ -1623,9 +1757,8 @@
       if (S.mode === 'pixel') analyze(false);
     });
     // 选图
-    [el.pickBtn, el.pickBtn2].forEach(function (b) {
-      b.addEventListener('click', function () { el.fileInput.click(); });
-    });
+    el.pickBtn.addEventListener('click', function () { el.fileInput.click(); });
+    el.restoreProjectBtn.addEventListener('click', recoverLastProject);
     el.fileInput.addEventListener('change', function (e) {
       loadFile(e.target.files && e.target.files[0]);
       e.target.value = '';
@@ -2024,6 +2157,7 @@
   updateOutputOptions();
   updateLineControls();
   bind();
+  initProjectRecovery();
   el.threshOut.textContent = el.thresh.value;
   el.zoomOut.textContent = el.zoom.value + 'px';
 
