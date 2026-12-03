@@ -385,7 +385,35 @@
   }
 
   function resetAlign() {
-    el.offsetX.value = el.offsetY.value = 0;
+    el.offsetX.value = el.offsetY.value = '0.0';
+  }
+
+  function bindGridAlignment() {
+    var step = 0.1;
+    var stepButtons = el.alignTools.querySelectorAll('[data-align-step]');
+    stepButtons.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        step = Number(btn.dataset.alignStep);
+        stepButtons.forEach(function (item) {
+          item.setAttribute('aria-pressed', String(item === btn));
+        });
+      });
+    });
+    el.alignTools.querySelectorAll('[data-align-x]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!S.img || S.mode !== 'chart') return;
+        cancelUnitCellSelection();
+        el.offsetX.value = ((Number(el.offsetX.value) || 0) + Number(btn.dataset.alignX) * step).toFixed(1);
+        el.offsetY.value = ((Number(el.offsetY.value) || 0) + Number(btn.dataset.alignY) * step).toFixed(1);
+        debounce(function () { analyze(false); }, 120, 'align');
+      });
+    });
+    el.resetAlignBtn.addEventListener('click', function () {
+      cancelUnitCellSelection();
+      clearTimeout(debounceTimers.align);
+      resetAlign();
+      analyze(false);
+    });
   }
 
   function getImageData() {
@@ -1452,15 +1480,17 @@
     viewport.scrollTo(0, 0);
   }
 
-  var unitCellSelection = false, unitCellDrag = null;
+  var unitCellSelection = false, unitCellDrag = null, unitCellGesture = {};
+
+  function discardUnitCellDrag() {
+    unitCellDrag = null;
+    el.unitCellBox.hidden = true;
+  }
 
   function cancelUnitCellSelection() {
-    var drag = unitCellDrag;
     unitCellSelection = false;
-    unitCellDrag = null;
-    if (drag && el.rawWrap.hasPointerCapture(drag.id)) el.rawWrap.releasePointerCapture(drag.id);
+    discardUnitCellDrag();
     el.rawWrap.classList.remove('selecting-unit');
-    el.unitCellBox.hidden = true;
     el.selectUnitCellBtn.textContent = '框选单位格';
     el.selectUnitCellBtn.setAttribute('aria-pressed', 'false');
   }
@@ -1534,13 +1564,11 @@
       el.selectUnitCellBtn.setAttribute('aria-pressed', 'true');
       selectionHint();
     });
-    el.rawWrap.addEventListener('pointerdown', function (e) {
+    unitCellGesture.start = function (e) {
       if (!unitCellSelection || unitCellDrag || e.button !== 0) return;
-      e.preventDefault(); e.stopPropagation();
       unitCellDrag = { id: e.pointerId, start: point(e) };
-      el.rawWrap.setPointerCapture(e.pointerId);
-    });
-    el.rawWrap.addEventListener('pointermove', function (e) {
+    };
+    unitCellGesture.move = function (e) {
       if (!unitCellDrag || unitCellDrag.id !== e.pointerId) return;
       var a = unitCellDrag.start, b = squarePoint(e);
       el.unitCellBox.hidden = false;
@@ -1548,24 +1576,18 @@
       el.unitCellBox.style.top = Math.min(a.y, b.y) * 100 + '%';
       el.unitCellBox.style.width = Math.abs(b.x - a.x) * 100 + '%';
       el.unitCellBox.style.height = Math.abs(b.y - a.y) * 100 + '%';
-    });
-    el.rawWrap.addEventListener('pointerup', function (e) {
+    };
+    unitCellGesture.finish = function (e) {
       if (!unitCellDrag || unitCellDrag.id !== e.pointerId) return;
       var a = unitCellDrag.start, b = squarePoint(e);
       var w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y);
       unitCellDrag = null;
-      el.rawWrap.releasePointerCapture(e.pointerId);
       el.unitCellBox.hidden = true;
       if (w * el.rawImg.clientWidth < 3 || h * el.rawImg.clientHeight < 3) {
         toast('选区太小，请放大原图后框出完整的一格'); return;
       }
       if (applyUnitCellSize(w * S.img.naturalWidth / selectionSpan(), true)) cancelUnitCellSelection();
-    });
-    ['pointercancel', 'lostpointercapture'].forEach(function (name) {
-      el.rawWrap.addEventListener(name, function (e) {
-        if (unitCellDrag && unitCellDrag.id === e.pointerId) cancelUnitCellSelection();
-      });
-    });
+    };
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && unitCellSelection) { e.preventDefault(); cancelUnitCellSelection(); }
     });
@@ -1596,6 +1618,7 @@
       if (!S.cells) return;
       if (!e.ctrlKey && !e.metaKey) { wheel = 0; return; }
       e.preventDefault();
+      if (unitCellDrag) return;
       wheel += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? viewport.clientHeight : 1) * (e.ctrlKey ? 4 : 1);
       var steps = Math.trunc(wheel / 40);
       if (!steps) return;
@@ -1603,19 +1626,33 @@
       zoomAt(Number(el.zoom.value) - steps, e.clientX, e.clientY);
     }, { passive: false });
     viewport.addEventListener('pointerdown', function (e) {
-      if (unitCellSelection || !S.cells || e.button !== 0) return;
+      if (!S.cells || e.button !== 0) return;
+      // A pen owns its stroke. Ignore palm contacts, even if they land first.
+      if (Array.from(pointers.values()).some(function (p) { return p.type === 'pen'; })) return;
+      if (e.pointerType === 'pen' && pointers.size) {
+        discardUnitCellDrag();
+        resetPointers();
+      }
       if (!pointers.size) suppressClick = false;
+      var selecting = unitCellSelection && pointers.size === 0 && el.rawWrap.contains(e.target);
+      var capture = rawOnly ? viewport : e.target;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY,
-        left: viewport.scrollLeft, top: viewport.scrollTop });
-      // Capture on the canvas to retain its normal click-to-edit action.
-      e.target.setPointerCapture(e.pointerId);
-      if (pointers.size >= 2) startPinch();
+        left: viewport.scrollLeft, top: viewport.scrollTop, type: e.pointerType,
+        selecting: selecting, capture: capture });
+      // The main preview retains canvas clicks; the grid dialog owns its gestures.
+      capture.setPointerCapture(e.pointerId);
+      if (pointers.size >= 2) {
+        discardUnitCellDrag();
+        pointers.forEach(function (p) { p.selecting = false; });
+        startPinch();
+      } else if (selecting) unitCellGesture.start(e);
       e.preventDefault();
     });
     viewport.addEventListener('pointermove', function (e) {
       var p = pointers.get(e.pointerId);
       if (!p) return;
       p.x = e.clientX; p.y = e.clientY;
+      if (p.selecting) { unitCellGesture.move(e); return; }
       if (pinch && pointers.size >= 2) {
         var pts = Array.from(pointers.values());
         zoomAt(pinch.zoom * Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) / pinch.distance,
@@ -1629,9 +1666,16 @@
       }
     });
     function finish(e) {
-      if (!pointers.has(e.pointerId)) return;
+      var p = pointers.get(e.pointerId);
+      if (!p) return;
       if (e.type !== 'pointerup') suppressClick = true;
       pointers.delete(e.pointerId);
+      if (p.capture.hasPointerCapture(e.pointerId)) p.capture.releasePointerCapture(e.pointerId);
+      if (p.selecting) {
+        suppressClick = true;
+        if (e.type === 'pointerup') unitCellGesture.finish(e);
+        else discardUnitCellDrag();
+      }
       if (pointers.size >= 2) startPinch();
       else {
         pinch = null;
@@ -1640,6 +1684,14 @@
         });
       }
     }
+    function resetPointers() {
+      var active = Array.from(pointers.entries());
+      pointers.clear(); pinch = null; wheel = 0; suppressClick = true;
+      active.forEach(function (entry) {
+        if (entry[1].capture.hasPointerCapture(entry[0])) entry[1].capture.releasePointerCapture(entry[0]);
+      });
+    }
+    if (rawOnly) el.gridSetupDialog.addEventListener('close', resetPointers);
     ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (name) { viewport.addEventListener(name, finish); });
     viewport.addEventListener('click', function (e) {
       if (suppressClick && e.detail !== 0) { e.preventDefault(); e.stopImmediatePropagation(); }
@@ -1835,15 +1887,7 @@
       if (S.mode === 'pixel' && S.img) defaultPixelSize();
       analyze(S.mode === 'chart');
     });
-    [el.offsetX, el.offsetY].forEach(function (input) {
-      input.addEventListener('input', function () {
-        debounce(function () { analyze(false); }, 120, 'align');
-      });
-    });
-    el.resetAlignBtn.addEventListener('click', function () {
-      resetAlign();
-      analyze(false);
-    });
+    bindGridAlignment();
 
     // 配色
     el.thresh.addEventListener('input', function () {

@@ -280,7 +280,7 @@
     <button type="button" class="btn btn-primary" id="closeGridSetupBtn">完成</button>
   </div>
   <div class="edit-toolbar">
-    <span class="edit-gesture-hint">取消框选后拖动画布；Ctrl/⌘ + 滚轮缩放</span>
+    <span class="edit-gesture-hint">单指 / 触控笔框选；双指移动、捏合缩放；取消框选后单指可移动。电脑：Ctrl/⌘ + 滚轮缩放</span>
     <div class="edit-toolbar-actions">
       <div class="edit-tool-group">
         <label for="unitCellSpan">校准范围</label>
@@ -306,16 +306,26 @@
         <label for="unitCellSize">单位格边长（原图像素）</label>
         <input type="number" id="unitCellSize" min="0.1" step="0.1" inputmode="decimal" placeholder="框选后可微调">
         <p class="hint">支持 0.1 像素微调，宽高始终相等。</p>
-        <p class="hint">按 Esc 取消框选，再按一次关闭弹窗。</p>
+        <p class="hint">点击“取消框选”退出，点击“完成”关闭；键盘可按 Esc。触控笔落笔时忽略手指接触。</p>
       </section>
       <section class="edit-card" id="alignTools" aria-labelledby="gridAlignTitle">
         <h3 class="edit-card-title" id="gridAlignTitle">网格对齐</h3>
-        <p class="hint">每次微调 0.1 个原图像素；正数向右 / 向下移动绿色网格。</p>
-        <label for="offsetX">水平偏移</label>
-        <input type="number" id="offsetX" value="0" step="0.1" inputmode="decimal">
-        <label for="offsetY">垂直偏移</label>
-        <input type="number" id="offsetY" value="0" step="0.1" inputmode="decimal">
-        <div class="edit-card-actions"><button type="button" class="btn btn-ghost" id="resetAlignBtn">归零</button></div>
+        <p class="hint">点击方向按钮移动绿色网格，使它与原图格线重合。</p>
+        <div class="align-step" role="group" aria-label="每次移动距离（原图像素）">
+          <button type="button" class="btn btn-ghost" data-align-step="0.1" aria-pressed="true">微调 0.1 px</button>
+          <button type="button" class="btn btn-ghost" data-align-step="1" aria-pressed="false">移动 1 px</button>
+        </div>
+        <div class="align-pad" role="group" aria-label="移动网格">
+          <button type="button" class="btn btn-ghost align-up" data-align-x="0" data-align-y="-1" aria-label="网格向上移动">↑</button>
+          <button type="button" class="btn btn-ghost align-left" data-align-x="-1" data-align-y="0" aria-label="网格向左移动">←</button>
+          <button type="button" class="btn btn-ghost align-reset" id="resetAlignBtn">归零</button>
+          <button type="button" class="btn btn-ghost align-right" data-align-x="1" data-align-y="0" aria-label="网格向右移动">→</button>
+          <button type="button" class="btn btn-ghost align-down" data-align-x="0" data-align-y="1" aria-label="网格向下移动">↓</button>
+        </div>
+        <div class="align-readout" aria-live="polite" aria-atomic="true">
+          <span>水平 <output id="offsetX">0.0</output> px</span>
+          <span>垂直 <output id="offsetY">0.0</output> px</span>
+        </div>
       </section>
     </aside>
   </div>

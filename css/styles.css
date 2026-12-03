@@ -694,9 +694,26 @@ body.editing-cells { overflow: hidden; }
 
 #paneRaw .grid-overlay { display: none; }
 .grid-setup-dialog .raw-wrap img { image-rendering: pixelated; }
+#gridSetupViewport { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .grid-setup-dialog .edit-card input[type=number] { width: 100%; min-height: 36px; font-size: 14px; }
+@media (pointer: coarse) {
+  .grid-setup-dialog .edit-card input[type=number],
+  .grid-setup-dialog .edit-tool-group select { min-height: 44px; font-size: 16px; }
+}
 .grid-setup-dialog #selectUnitCellBtn[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: white; }
 #closeGridSetupBtn { font-weight: 600; }
+.align-step { display: flex; gap: 8px; }
+.align-step .btn { flex: 1; min-height: 44px; padding: 8px; }
+.align-pad { display: grid; grid-template-columns: repeat(3, minmax(44px, 1fr)); gap: 8px; }
+.align-pad .btn { min-height: 48px; padding: 8px; touch-action: manipulation; }
+.align-pad [data-align-x] { font-size: 22px; }
+.align-up { grid-column: 2; grid-row: 1; }
+.align-left { grid-column: 1; grid-row: 2; }
+.align-reset { grid-column: 2; grid-row: 2; }
+.align-right { grid-column: 3; grid-row: 2; }
+.align-down { grid-column: 2; grid-row: 3; }
+.align-readout { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--n700); }
+.align-readout output { font-variant-numeric: tabular-nums; }
 
 .grid-size-panel .size-controls { margin-bottom: 16px; }
 .grid-size-panel #openUnitCellBtn { margin-bottom: 16px; }
