@@ -2022,6 +2022,7 @@
       S.editTarget = library ? color.code : color.hex;
       setColorPicking(false);
       applySelectedCellColor(color);
+      el.clearCellSelectionBtn.click();
     });
     el.undoCellEditBtn.addEventListener('click', function () { restoreCellEdit(false); });
     el.redoCellEditBtn.addEventListener('click', function () { restoreCellEdit(true); });
